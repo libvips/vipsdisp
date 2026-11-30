@@ -81,6 +81,16 @@ It can paint on images in all these numeric formats.
 
   <releases>
 
+    <release version="4.2.1" date="2026-11-30">
+      <description>
+        <p>
+
+		Rebuild for libvips 8.19 final, and add a missing setlocale().
+
+        </p>
+      </description>
+    </release>
+
     <release version="4.2.0" date="2026-09-17">
       <description>
         <p>

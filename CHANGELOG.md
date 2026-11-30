@@ -1,5 +1,7 @@
 master
 
+## 4.2.1 30/11/26
+
 - add missing setlocale()
 
 ## 4.2.0 17/9/26

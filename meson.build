@@ -1,5 +1,5 @@
 project('vipsdisp', 'c',
-  version: '4.2.0',
+  version: '4.2.1',
   license: 'MIT',
   meson_version: '>=0.56',
   default_options: [

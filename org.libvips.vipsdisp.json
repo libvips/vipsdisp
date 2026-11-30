@@ -409,7 +409,7 @@
                 {
                     "type" : "git",
                     "url" : "https://github.com/libvips/libvips.git",
-                    "commit" : "bb5b1b63c96a699414157dd20ec933af16d7e6a5"
+                    "commit" : "137905684a6826c2a52430a5e513f87f52c524a6"
                 }
             ]
         },
@@ -425,7 +425,7 @@
                 {
                     "type" : "git",
                     "url" : "https://github.com/jcupitt/vipsdisp.git",
-                    "commit" : "2648c7696059530924ac3496febcb51ba84fd6cc"
+                    "commit" : "491d8f1b0bb2bbd0f6f9c0cca241d356c606c2e1"
                 }
             ]
         }

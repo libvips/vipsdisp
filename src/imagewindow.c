@@ -476,7 +476,7 @@ imagewindow_tilesource_changed(Tilesource *tilesource, Imagewindow *win)
 	state = g_variant_new_boolean(tilesource->log);
 	change_state(GTK_WIDGET(win), "log", state);
 
-	state = g_variant_new_boolean(tilesource->icc);
+	state = g_variant_new_boolean(tilesource->colour_managed);
 	change_state(GTK_WIDGET(win), "icc", state);
 
 	const char *name = vips_enum_nick(TILESOURCE_MODE_TYPE, tilesource->mode);

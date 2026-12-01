@@ -1,5 +1,9 @@
 master
 
+- add CICP colour management
+- improve complex image display
+- improve multipage display
+
 ## 4.2.1 30/11/26
 
 - add missing setlocale()

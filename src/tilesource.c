@@ -50,7 +50,7 @@ enum {
 	PROP_PAGE,
 	PROP_FALSECOLOUR,
 	PROP_LOG,
-	PROP_ICC,
+	PROP_COLOUR_MANAGED,
 	PROP_ACTIVE,
 	PROP_LOADED,
 	PROP_VISIBLE,
@@ -69,6 +69,17 @@ enum {
 };
 
 static guint tilesource_signals[SIG_LAST] = { 0 };
+
+// copy-paste from libvips since it's not part of the API
+static gboolean
+image_is_cicp(VipsImage *image)
+{
+    return
+        vips_image_get_typeof(image, VIPS_META_CICP_COLOUR_PRIMARIES) &&
+        vips_image_get_typeof(image, VIPS_META_CICP_TRANSFER_CHARACTERISTICS) &&
+        vips_image_get_typeof(image, VIPS_META_CICP_MATRIX_COEFFICIENTS) &&
+        vips_image_get_typeof(image, VIPS_META_CICP_FULL_RANGE_FLAG);
+}
 
 static void
 tilesource_dispose(GObject *object)
@@ -379,6 +390,7 @@ tilesource_image(Tilesource *tilesource, VipsImage **mask_out, int current_z)
 	 * been shrunk by shrink-on-load above ^^
 	 */
 	if (tilesource->pages_same_size &&
+		tilesource->n_pages > 1 &&
 		(tilesource->mode == TILESOURCE_MODE_MULTIPAGE ||
 		 tilesource->mode == TILESOURCE_MODE_ANIMATED)) {
 		// loaders will adjust page_height for shrink-on-load, so we can just
@@ -406,6 +418,7 @@ tilesource_image(Tilesource *tilesource, VipsImage **mask_out, int current_z)
 	/* In pages-as-bands mode, crop out all pages and join band-wise.
 	 */
 	if (tilesource->pages_same_size &&
+		tilesource->n_pages > 1 &&
 		tilesource->mode == TILESOURCE_MODE_PAGES_AS_BANDS) {
 		// loaders will adjust page_height for shrink-on-load, so we can just
 		// use that
@@ -498,13 +511,17 @@ tilesource_image(Tilesource *tilesource, VipsImage **mask_out, int current_z)
 	}
 
 	if (image->Type == VIPS_INTERPRETATION_FOURIER) {
+		g_autoptr(VipsObject) context = VIPS_OBJECT(vips_image_new());
+		VipsImage **t = (VipsImage **) vips_object_local_array(context, 7);
+
 		/* Fill range, log scale. Filling the range is useful for eg. the
 		 * output of the fourier mask generators.
 		 *
 		 * This has to be before the vips_render() since scale will search for
 		 * the min and max values.
 		 */
-		if (vips_scale(image, &x, "log", TRUE, NULL))
+		if (vips_abs(image, &t[0], NULL) ||
+			vips_scale(t[0], &x, "log", TRUE, NULL))
 			/* Will fail for eg. a black image, and that's fine. Just ignore
 			 * fails.
 			 */
@@ -697,9 +714,17 @@ tilesource_rgb(Tilesource *tilesource, VipsImage *in)
 	/* Colour management to srgb.
 	 */
 	if (tilesource->active &&
-		tilesource->icc) {
-		if (vips_icc_transform(image, &x, "srgb", NULL))
-			return NULL;
+		tilesource->colour_managed) {
+		/* CICP takes priority.
+		 */
+		if (image_is_cicp(image)) {
+			if (vips_CICP2scRGB(image, &x, NULL))
+				return NULL;
+		}
+		else {
+			if (vips_icc_transform(image, &x, "srgb", NULL))
+				return NULL;
+		}
 		VIPS_UNREF(image);
 		image = x;
 	}
@@ -905,8 +930,8 @@ tilesource_property_name(guint prop_id)
 		return "LOG";
 		break;
 
-	case PROP_ICC:
-		return "ICC";
+	case PROP_COLOUR_MANAGED:
+		return "COLOUR_MANAGED";
 		break;
 
 	case PROP_ACTIVE:
@@ -1079,10 +1104,10 @@ tilesource_set_property(GObject *object,
 		}
 		break;
 
-	case PROP_ICC:
+	case PROP_COLOUR_MANAGED:
 		b = g_value_get_boolean(value);
-		if (tilesource->icc != b) {
-			tilesource->icc = b;
+		if (tilesource->colour_managed != b) {
+			tilesource->colour_managed = b;
 			tilesource_update_rgb(tilesource);
 			tilesource_tiles_changed(tilesource);
 		}
@@ -1155,8 +1180,8 @@ tilesource_get_property(GObject *object,
 		g_value_set_boolean(value, tilesource->log);
 		break;
 
-	case PROP_ICC:
-		g_value_set_boolean(value, tilesource->icc);
+	case PROP_COLOUR_MANAGED:
+		g_value_set_boolean(value, tilesource->colour_managed);
 		break;
 
 	case PROP_ACTIVE:
@@ -1327,7 +1352,9 @@ tilesource_class_init(TilesourceClass *class)
 			FALSE,
 			G_PARAM_READWRITE));
 
-	g_object_class_install_property(gobject_class, PROP_ICC,
+	/* Called "icc" for historical reasons.
+	 */
+	g_object_class_install_property(gobject_class, PROP_COLOUR_MANAGED,
 		g_param_spec_boolean("icc",
 			_("icc"),
 			_("ICC"),
@@ -1505,6 +1532,44 @@ tilesource_default_mode(Tilesource *tilesource)
 		NULL);
 }
 
+static void
+tilesource_preeval(VipsImage *image,
+	VipsProgress *progress, Tilesource *tilesource)
+{
+	progress_begin();
+}
+
+static void
+tilesource_eval(VipsImage *image,
+	VipsProgress *progress, Tilesource *tilesource)
+{
+	if (progress_update_percent(progress->percent, progress->eta))
+		vips_image_set_kill(image, TRUE);
+}
+
+static void
+tilesource_posteval(VipsImage *image,
+	VipsProgress *progress, Tilesource *tilesource)
+{
+	progress_end();
+}
+
+static void
+tilesource_attach_progress(Tilesource *tilesource)
+{
+#ifdef DEBUG
+	printf("tilesource_attach_progress: %p\n", tilesource->base);
+#endif /*DEBUG*/
+
+	vips_image_set_progress(tilesource->base, TRUE);
+	g_signal_connect_object(tilesource->base, "preeval",
+		G_CALLBACK(tilesource_preeval), tilesource, 0);
+	g_signal_connect_object(tilesource->base, "eval",
+		G_CALLBACK(tilesource_eval), tilesource, 0);
+	g_signal_connect_object(tilesource->base, "posteval",
+		G_CALLBACK(tilesource_posteval), tilesource, 0);
+}
+
 /* From a VipsImage, so no reopen is possible.
  */
 Tilesource *
@@ -1542,6 +1607,8 @@ tilesource_new_from_image(VipsImage *image)
 	if (tilesource->mode == TILESOURCE_MODE_TOILET_ROLL)
 		tilesource->page = -1;
 
+	tilesource_attach_progress(tilesource);
+
 	return g_steal_pointer(&tilesource);
 }
 
@@ -1569,7 +1636,7 @@ tilesource_new_from_iimage(iImage *iimage, int priority)
 		"offset", iimage->view_settings.offset,
 		"falsecolour", iimage->view_settings.falsecolour,
 		"log", iimage->view_settings.log,
-		"icc", iimage->view_settings.icc,
+		"icc", iimage->view_settings.colour_managed,
 		"page", iimage->view_settings.page,
 		"priority", priority,
 		NULL);
@@ -1699,44 +1766,6 @@ tilesource_get_pyramid_page(Tilesource *tilesource)
 	 */
 	tilesource->page_pyramid = TRUE;
 	tilesource->level_count = i;
-}
-
-static void
-tilesource_preeval(VipsImage *image,
-	VipsProgress *progress, Tilesource *tilesource)
-{
-	progress_begin();
-}
-
-static void
-tilesource_eval(VipsImage *image,
-	VipsProgress *progress, Tilesource *tilesource)
-{
-	if (progress_update_percent(progress->percent, progress->eta))
-		vips_image_set_kill(image, TRUE);
-}
-
-static void
-tilesource_posteval(VipsImage *image,
-	VipsProgress *progress, Tilesource *tilesource)
-{
-	progress_end();
-}
-
-static void
-tilesource_attach_progress(Tilesource *tilesource)
-{
-#ifdef DEBUG
-	printf("tilesource_attach_progress:\n");
-#endif /*DEBUG*/
-
-	vips_image_set_progress(tilesource->base, TRUE);
-	g_signal_connect_object(tilesource->base, "preeval",
-		G_CALLBACK(tilesource_preeval), tilesource, 0);
-	g_signal_connect_object(tilesource->base, "eval",
-		G_CALLBACK(tilesource_eval), tilesource, 0);
-	g_signal_connect_object(tilesource->base, "posteval",
-		G_CALLBACK(tilesource_posteval), tilesource, 0);
 }
 
 /* Fetch a string-encoded int image header field, eg. from openslide. These
@@ -2123,7 +2152,7 @@ tilesource_set_synchronous(Tilesource *tilesource, gboolean synchronous)
 
 static VipsImage *
 tilesource_paint_begin(Tilesource *tilesource,
-       VipsRect *dirty, TilesourceSaveFn save, void *client)
+	VipsRect *dirty, TilesourceSaveFn save, void *client)
 {
 	VipsImage *image;
 	if (!(image = tilesource_get_base_image(tilesource)))

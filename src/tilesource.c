@@ -688,10 +688,16 @@ tilesource_rgb(Tilesource *tilesource, VipsImage *in)
 		image = x;
 	}
 
-	/* Visualisation controls ... the scale and offset values must be applied
-	 * to the original image values, so this has to be before we go to RGB.
+	/* Visualisation controls.
+	 *
+	 * If colour management is off, we want the scale and offset to be applied
+	 * to the original pixels. Imagine float LAB, for example.
+	 *
+	 * If CMS is on, we want to apply in PCS, ie. after conversion to scRGB or
+	 * XYZ.
 	 */
 	if (tilesource->active &&
+		!tilesource->colour_managed &&
 		(tilesource->scale != 1.0 ||
 			tilesource->offset != 0.0 ||
 			tilesource->falsecolour ||
@@ -741,6 +747,29 @@ tilesource_rgb(Tilesource *tilesource, VipsImage *in)
 		}
 		VIPS_UNREF(image);
 		image = x;
+
+		/* Visualisation controls in CNS mode are applied in PCS,
+		 */
+		if (tilesource->scale != 1.0 ||
+				tilesource->offset != 0.0 ||
+				tilesource->falsecolour ||
+				tilesource->log) {
+			if (tilesource->log) {
+				if (!(x = tilesource_log(image)))
+					return NULL;
+				VIPS_UNREF(image);
+				image = x;
+			}
+
+			if (tilesource->scale != 1.0 ||
+				tilesource->offset != 0.0) {
+				if (vips_linear1(image, &x,
+						tilesource->scale, tilesource->offset, NULL))
+					return NULL;
+				VIPS_UNREF(image);
+				image = x;
+			}
+		}
 	}
 
 	/* Go to uint8 sRGB in a nice way.

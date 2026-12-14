@@ -81,6 +81,17 @@ image_is_cicp(VipsImage *image)
         vips_image_get_typeof(image, VIPS_META_CICP_FULL_RANGE_FLAG);
 }
 
+static gboolean
+image_is_uhdr(VipsImage *image)
+{
+    return
+        vips_image_get_typeof(image, "gainmap-max-content-boost") &&
+        vips_image_get_typeof(image, "gainmap-min-content-boost") &&
+        vips_image_get_typeof(image, "gainmap-gamma") &&
+        vips_image_get_typeof(image, "gainmap-offset-sdr") &&
+        vips_image_get_typeof(image, "gainmap-offset-hdr");
+}
+
 static void
 tilesource_dispose(GObject *object)
 {
@@ -715,9 +726,12 @@ tilesource_rgb(Tilesource *tilesource, VipsImage *in)
 	 */
 	if (tilesource->active &&
 		tilesource->colour_managed) {
-		/* CICP takes priority.
-		 */
-		if (image_is_cicp(image)) {
+		if (image_is_uhdr(image)) {
+			// this will use the ICC profile (if any) as part of the transform
+			if (vips_UHDR2scRGB(image, &x, NULL))
+				return NULL;
+		}
+		else if (image_is_cicp(image)) {
 			if (vips_CICP2scRGB(image, &x, NULL))
 				return NULL;
 		}

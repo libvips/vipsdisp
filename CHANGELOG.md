@@ -1,6 +1,6 @@
 master
 
-- add CICP colour management
+- add CICP and UHDR colour management
 - improve complex image display
 - improve multipage display
 

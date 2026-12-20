@@ -1238,7 +1238,7 @@ imagewindow_next_image(GSimpleAction *action,
 		return;
 
 	if (win->n_files > 0) {
-		win->transition = GTK_STACK_TRANSITION_TYPE_SLIDE_LEFT;
+		win->transition = GTK_STACK_TRANSITION_TYPE_NONE;
 		win->current_file = (win->current_file + 1) % win->n_files;
 
 #ifdef NIP4
@@ -1262,7 +1262,7 @@ imagewindow_prev_image(GSimpleAction *action,
 		return;
 
 	if (win->n_files > 0) {
-		win->transition = GTK_STACK_TRANSITION_TYPE_SLIDE_RIGHT;
+		win->transition = GTK_STACK_TRANSITION_TYPE_NONE;
 		win->current_file =
 			(win->current_file + win->n_files - 1) % win->n_files;
 
